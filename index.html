@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Buchhaltung</title>
+  <meta name="theme-color" content="#1f4e79">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Buchhaltung">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="css/app.css">
+  <script src="lib/jspdf.umd.min.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="kopf">
+    <button class="kopf-zurueck" id="zurueck" hidden aria-label="Zurück">‹</button>
+    <h1 id="titel">Buchhaltung</h1>
+    <button class="sync" id="sync" aria-label="Synchronisieren"><span class="punkt"></span><span id="sync-text"></span></button>
+  </header>
+  <main id="inhalt"><p class="laden">Lade …</p></main>
+  <nav class="tabs" id="tabs" hidden>
+    <a href="#/" data-tab="start"><span class="i">⌂</span>Start</a>
+    <a href="#/rechnungen" data-tab="rechnungen"><span class="i">▤</span>Rechnungen</a>
+    <a href="#/euer" data-tab="euer"><span class="i">€</span>EÜR</a>
+    <a href="#/kunden" data-tab="kunden"><span class="i">☺</span>Kunden</a>
+    <a href="#/einstellungen" data-tab="einstellungen"><span class="i">⚙</span>Mehr</a>
+  </nav>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
