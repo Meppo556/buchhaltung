@@ -21,6 +21,16 @@ export async function einstellungenAnsicht(el) {
         <span class="klein">Nummernformat, Zahlungsziel, Texte, Umsatzgrenzen</span></div><span class="pfeil">›</span></a></li>
       <li><a href="#/einstellungen/vorlagen"><div class="zeile-haupt"><strong>Leistungsvorlagen</strong>
         <span class="klein">${s.vorlagen.length} Vorlage(n)</span></div><span class="pfeil">›</span></a></li>
+      <li><a href="#/einstellungen/kategorien"><div class="zeile-haupt"><strong>EÜR-Kategorien</strong>
+        <span class="klein">Umbenennen, eigene anlegen, ausblenden</span></div><span class="pfeil">›</span></a></li>
+    </ul>
+    <ul class="liste menue">
+      <li><a href="#/import"><div class="zeile-haupt"><strong>CSV importieren</strong>
+        <span class="klein">Bisherige EÜR-Listen (Excel) übernehmen</span></div><span class="pfeil">›</span></a></li>
+      <li><a href="#/jahresabschluss"><div class="zeile-haupt"><strong>Jahresabschluss & Export</strong>
+        <span class="klein">EÜR-PDF, CSV, ZIP mit Belegen, Jahr abschließen</span></div><span class="pfeil">›</span></a></li>
+      <li><a href="#/anlagen"><div class="zeile-haupt"><strong>Anlagegüter / AfA</strong>
+        <span class="klein">Abschreibungen verwalten</span></div><span class="pfeil">›</span></a></li>
     </ul>
     <section class="karte">
       <h3>Speicherort</h3>
@@ -145,6 +155,40 @@ export async function rechnungsEinstellungenAnsicht(el) {
       });
       meldung('Einstellungen gespeichert');
       location.hash = '#/einstellungen';
+    });
+  };
+}
+
+export async function kategorienAnsicht(el) {
+  titel('EÜR-Kategorien', '#/einstellungen');
+  const s = await store.lesen('stammdaten');
+  const gruppe = (typ, ueber) => `
+    <h3 class="gruppe"><span>${ueber}</span></h3>
+    <ul class="liste">${s.kategorien
+      .filter((k) => k.typ === typ)
+      .map((k) => `<li><button data-id="${k.id}" ${k.system ? 'disabled' : ''}><div class="zeile-haupt"><strong class="${k.aktiv === false ? 'durch' : ''}">${esc(k.name)}</strong>
+        <span class="klein">${k.system ? 'automatisch (aus Anlagegütern)' : k.aktiv === false ? 'ausgeblendet' : k.eigene ? 'eigene Kategorie' : ''}${k.umsatz ? ' · zählt zum Umsatz (§ 19)' : ''}</span></div>${k.system ? '' : '<span class="pfeil">›</span>'}</button></li>`)
+      .join('')}</ul>
+    <button class="knopf breit" data-neu="${typ}">+ Eigene ${typ === 'einnahme' ? 'Einnahme' : 'Ausgaben'}-Kategorie</button>`;
+  el.innerHTML = `
+    <p class="klein">Reihenfolge und Bezeichnungen orientieren sich an der Anlage EÜR. Eigene Kategorien erscheinen vor „Sonstige/Übrige“.</p>
+    ${gruppe('einnahme', 'Einnahmen')}
+    ${gruppe('ausgabe', 'Ausgaben')}`;
+  el.onclick = async (ev) => {
+    const b = ev.target.closest('[data-id],[data-neu]');
+    if (!b) return;
+    const k = b.dataset.id ? s.kategorien.find((x) => x.id === b.dataset.id) : { id: 'eig_' + neueId(), typ: b.dataset.neu, name: '' };
+    const { wert, form } = await dialog(
+      b.dataset.id ? 'Kategorie bearbeiten' : 'Neue Kategorie',
+      `${feld('Bezeichnung', 'name', k.name, 'required')}
+       ${b.dataset.id ? `<label class="schalter"><input type="checkbox" name="aktiv" ${k.aktiv === false ? '' : 'checked'}> Bei neuen Buchungen anbieten</label>` : ''}`,
+      [{ text: 'Speichern', wert: true, klasse: 'primaer' }]
+    );
+    if (!wert) return;
+    const w = formWerte(form);
+    await mitSperre(null, async () => {
+      await store.aendern('stammdaten', 'kategorieSpeichern', { kategorie: { ...k, name: w.name, aktiv: b.dataset.id ? w.aktiv : true } });
+      kategorienAnsicht(el);
     });
   };
 }

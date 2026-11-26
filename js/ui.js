@@ -137,7 +137,7 @@ export function statusBadge(r, ueberfaellig) {
 }
 
 /** Bild verkleinern (für Logo), liefert { daten, b, h } */
-export function bildVerkleinern(datei, maxPx = 600) {
+export function bildVerkleinern(datei, maxPx = 600, qualitaet = 0.9) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -150,7 +150,7 @@ export function bildVerkleinern(datei, maxPx = 600) {
       ctx.fillRect(0, 0, c.width, c.height);
       ctx.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(img.src);
-      resolve({ daten: c.toDataURL('image/jpeg', 0.9), b: c.width, h: c.height });
+      resolve({ daten: c.toDataURL('image/jpeg', qualitaet), b: c.width, h: c.height });
     };
     img.onerror = reject;
     img.src = URL.createObjectURL(datei);

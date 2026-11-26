@@ -11,8 +11,20 @@ function oeffnen() {
     dbPromise = new Promise((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        // Andere Tabs/Updates nicht blockieren: Verbindung freigeben, beim nächsten Zugriff neu öffnen
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        dbPromise = null;
+        reject(req.error);
+      };
+      req.onblocked = () => console.warn('IndexedDB: Öffnen wartet auf einen anderen Tab dieser App.');
     });
   }
   return dbPromise;

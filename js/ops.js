@@ -19,8 +19,11 @@ export const SCHEMA = 1;
 
 // Kategorien orientiert an der Anlage EÜR (Reihenfolge = Reihenfolge im Formular).
 // "system" = wird automatisch befüllt (AfA) und kann nicht manuell gebucht werden.
+// "umsatz" = zählt zum Umsatz für die Kleinunternehmergrenzen.
 export const STANDARD_KATEGORIEN = [
-  { id: 'ein_betrieb', typ: 'einnahme', name: 'Betriebseinnahmen als Kleinunternehmer (§ 19 UStG)' },
+  { id: 'ein_betrieb', typ: 'einnahme', name: 'Betriebseinnahmen als Kleinunternehmer (§ 19 UStG)', umsatz: true },
+  { id: 'ein_provision', typ: 'einnahme', name: 'Provisionen (Betriebseinnahmen § 19 UStG)', umsatz: true },
+  { id: 'ein_entnahme', typ: 'einnahme', name: 'Private Sachentnahmen (Waren für den Eigenbedarf)', umsatz: true },
   { id: 'ein_anlage', typ: 'einnahme', name: 'Veräußerung oder Entnahme von Anlagevermögen' },
   { id: 'ein_sonst', typ: 'einnahme', name: 'Sonstige Betriebseinnahmen' },
   { id: 'aus_waren', typ: 'ausgabe', name: 'Waren, Rohstoffe und Hilfsstoffe (Wareneinkauf)' },
@@ -37,8 +40,34 @@ export const STANDARD_KATEGORIEN = [
   { id: 'aus_edv', typ: 'ausgabe', name: 'Laufende EDV-Kosten (Software, Abos)' },
   { id: 'aus_buero', typ: 'ausgabe', name: 'Arbeitsmittel (Büromaterial, Porto)' },
   { id: 'aus_werbung', typ: 'ausgabe', name: 'Werbekosten' },
+  { id: 'aus_markt', typ: 'ausgabe', name: 'Markt- und Standgebühren, Messen' },
   { id: 'aus_sonst', typ: 'ausgabe', name: 'Übrige Betriebsausgaben' },
 ];
+
+// Kurzbezeichnungen für Tabellen (Buchungsliste im PDF)
+export const KATEGORIE_KURZ = {
+  ein_betrieb: 'Erlöse § 19',
+  ein_provision: 'Provisionen',
+  ein_entnahme: 'Sachentnahme',
+  ein_anlage: 'Anlagenverkauf',
+  ein_sonst: 'Sonst. Einnahmen',
+  aus_waren: 'Wareneinkauf',
+  aus_fremd: 'Fremdleistungen',
+  aus_personal: 'Personal',
+  aus_afa: 'AfA',
+  aus_gwg: 'GWG',
+  aus_raum: 'Raumkosten',
+  aus_telefon: 'Telekommunikation',
+  aus_reise: 'Reisekosten',
+  aus_fortbildung: 'Fortbildung',
+  aus_beratung: 'Beratung',
+  aus_versicherung: 'Beiträge/Versich.',
+  aus_edv: 'EDV/Software',
+  aus_buero: 'Büromaterial/Porto',
+  aus_werbung: 'Werbung',
+  aus_markt: 'Markt/Stand',
+  aus_sonst: 'Übrige Ausgaben',
+};
 
 export const ZAHLUNGSARTEN = [
   { id: 'ueberweisung', name: 'Überweisung' },
@@ -311,4 +340,212 @@ hiermit storniere ich die Rechnung Nr. ${original.nummer} vom ${original.rechnun
       protokoll(doc, ctx, 'rechnung-storniert', r.nummer, 'durch ' + stornoNummer);
     },
   },
+
+  // ---------------- Kategorien (Stammdaten) ----------------
+
+  /** Fehlende Standardkategorien ergänzen (nach App-Updates). */
+  kategorienErgaenzen: {
+    fn(doc) {
+      STANDARD_KATEGORIEN.forEach((std, i) => {
+        const vorhanden = doc.kategorien.find((k) => k.id === std.id);
+        if (vorhanden) {
+          if (std.umsatz && !vorhanden.umsatz) vorhanden.umsatz = true;
+          return;
+        }
+        const vorg = STANDARD_KATEGORIEN[i - 1];
+        const pos = vorg ? doc.kategorien.findIndex((k) => k.id === vorg.id) + 1 : 0;
+        doc.kategorien.splice(pos > 0 ? pos : i === 0 ? 0 : doc.kategorien.length, 0, { ...std });
+      });
+    },
+  },
+  kategorieSpeichern: {
+    fn(doc, { kategorie }) {
+      pruefe(kategorie.name?.trim(), 'Bitte einen Namen angeben.');
+      const i = doc.kategorien.findIndex((k) => k.id === kategorie.id);
+      if (i >= 0) doc.kategorien[i] = { ...doc.kategorien[i], name: kategorie.name.trim(), aktiv: kategorie.aktiv !== false };
+      else {
+        // neue Kategorie vor "Übrige/Sonstige" ihres Typs einfügen
+        const sonst = doc.kategorien.findIndex((k) => k.id === (kategorie.typ === 'einnahme' ? 'ein_sonst' : 'aus_sonst'));
+        doc.kategorien.splice(sonst >= 0 ? sonst : doc.kategorien.length, 0, { id: kategorie.id, typ: kategorie.typ, name: kategorie.name.trim(), eigene: true });
+      }
+    },
+  },
+
+  // ---------------- Buchungen (Jahresdokument) ----------------
+
+  /** Neue Einnahme/Ausgabe. Vergibt die nächste Belegnummer. */
+  buchungAnlegen: {
+    fn(doc, { buchung }, ctx) {
+      const da = doc.buchungen.find((b) => b.id === buchung.id);
+      if (da) return da;
+      pruefeNichtAbgeschlossen(doc);
+      pruefeBuchung(doc, buchung);
+      const neu = { ...buchung, belegnr: naechsteBelegnr(doc), erstelltAm: ctx.jetzt };
+      doc.buchungen.push(neu);
+      protokoll(doc, ctx, 'buchung', neu.belegnr, `${neu.art} ${neu.betrag}`);
+      return neu;
+    },
+  },
+
+  /** Buchung ändern – nur in offenen Jahren, nicht für Rechnungsbuchungen. Änderung wird protokolliert. */
+  buchungAendern: {
+    fn(doc, { buchung }, ctx) {
+      pruefeNichtAbgeschlossen(doc);
+      const i = doc.buchungen.findIndex((b) => b.id === buchung.id);
+      pruefe(i >= 0, 'Buchung nicht gefunden.');
+      const alt = doc.buchungen[i];
+      pruefe(!alt.rechnungId, 'Diese Buchung stammt aus einer Rechnung und wird über die Rechnung verwaltet.');
+      pruefe(!alt.storniert, 'Diese Buchung ist storniert.');
+      pruefeBuchung(doc, buchung);
+      const felder = ['datum', 'betrag', 'beschreibung', 'kategorie', 'zahlungsart', 'art'];
+      const diff = felder.filter((f) => alt[f] !== buchung[f]).map((f) => `${f}: ${alt[f]} → ${buchung[f]}`);
+      if (!diff.length) return alt;
+      doc.buchungen[i] = { ...alt, ...Object.fromEntries(felder.map((f) => [f, buchung[f]])), geaendertAm: ctx.jetzt };
+      protokoll(doc, ctx, 'buchung-geaendert', alt.belegnr, diff.join('; '));
+      return doc.buchungen[i];
+    },
+  },
+
+  /** Buchung stornieren (bleibt sichtbar, zählt nicht mehr) – nur in offenen Jahren. */
+  buchungStornieren: {
+    fn(doc, { id, grund }, ctx) {
+      pruefeNichtAbgeschlossen(doc);
+      const b = doc.buchungen.find((x) => x.id === id);
+      pruefe(b, 'Buchung nicht gefunden.');
+      pruefe(!b.rechnungId, 'Diese Buchung stammt aus einer Rechnung – bitte die Rechnung stornieren.');
+      if (b.storniert) return b;
+      b.storniert = ctx.jetzt;
+      b.stornoGrund = grund || '';
+      protokoll(doc, ctx, 'buchung-storniert', b.belegnr, grund || '');
+      return b;
+    },
+  },
+
+  /** Korrektur (v. a. in abgeschlossenen Jahren): Gegenbuchung + optional neue, richtige Buchung. */
+  buchungKorrigieren: {
+    fn(doc, { id, neu }, ctx) {
+      const b = doc.buchungen.find((x) => x.id === id);
+      pruefe(b, 'Buchung nicht gefunden.');
+      pruefe(!b.gegenbuchung, 'Eine Gegenbuchung kann nicht korrigiert werden.');
+      if (doc.buchungen.some((x) => x.korrekturVon === id && x.gegenbuchung)) return;
+      const { rechnungId, ...rest } = b;
+      doc.buchungen.push({
+        ...rest,
+        id: 'k-' + id,
+        betrag: -b.betrag,
+        beschreibung: `Korrektur (Gegenbuchung) zu ${b.belegnr}: ${b.beschreibung}`,
+        belegnr: naechsteBelegnr(doc),
+        korrekturVon: id,
+        gegenbuchung: true,
+        erstelltAm: ctx.jetzt,
+      });
+      if (neu) {
+        pruefeBuchung(doc, neu);
+        doc.buchungen.push({ ...neu, belegnr: naechsteBelegnr(doc), korrekturVon: id, belegPfad: neu.belegPfad || b.belegPfad || '', erstelltAm: ctx.jetzt });
+      }
+      if (doc.abschluss) doc.abschluss.nachtraeglichGeaendert = ctx.jetzt;
+      protokoll(doc, ctx, 'korrektur', b.belegnr, neu ? 'Gegenbuchung + neue Buchung' : 'Gegenbuchung');
+    },
+  },
+
+  belegVermerken: {
+    fn(doc, { id, pfad, anlage }) {
+      const x = (anlage ? doc.anlagen : doc.buchungen).find((b) => b.id === id);
+      if (x) x.belegPfad = pfad;
+    },
+  },
+
+  /** CSV-Import: Buchungen übernehmen (bereits importierte Zeilen werden übersprungen). */
+  buchungenImportieren: {
+    sicherung: 'vor-import',
+    fn(doc, { buchungen, datei }, ctx) {
+      pruefeNichtAbgeschlossen(doc);
+      const vorhanden = new Set(doc.buchungen.map((b) => b.importRef).filter(Boolean));
+      const neu = buchungen.filter((b) => !vorhanden.has(b.importRef)).sort((a, b) => a.datum.localeCompare(b.datum));
+      for (const b of neu) {
+        pruefe(jahrVon(b.datum) === doc.jahr, `Buchung vom ${b.datum} gehört nicht ins Jahr ${doc.jahr}.`);
+        pruefeBuchung(doc, b);
+        doc.buchungen.push({ ...b, belegnr: naechsteBelegnr(doc), erstelltAm: ctx.jetzt });
+      }
+      protokoll(doc, ctx, 'import', datei, `${neu.length} Buchungen`);
+      return { neu: neu.length, uebersprungen: buchungen.length - neu.length };
+    },
+  },
+
+  // ---------------- Anlagegüter / AfA ----------------
+
+  anlageAnlegen: {
+    fn(doc, { anlage }, ctx) {
+      const da = doc.anlagen.find((a) => a.id === anlage.id);
+      if (da) return da;
+      pruefeNichtAbgeschlossen(doc);
+      pruefeAnlage(doc, anlage);
+      const neu = { ...anlage, belegnr: naechsteBelegnr(doc), erstelltAm: ctx.jetzt };
+      doc.anlagen.push(neu);
+      protokoll(doc, ctx, 'anlage', neu.belegnr, `${anlage.bezeichnung} ${anlage.kosten}`);
+      return neu;
+    },
+  },
+  anlageAendern: {
+    fn(doc, { anlage }, ctx) {
+      pruefeNichtAbgeschlossen(doc);
+      const i = doc.anlagen.findIndex((a) => a.id === anlage.id);
+      pruefe(i >= 0, 'Anlagegut nicht gefunden.');
+      pruefeAnlage(doc, anlage);
+      doc.anlagen[i] = { ...doc.anlagen[i], ...anlage, geaendertAm: ctx.jetzt };
+      protokoll(doc, ctx, 'anlage-geaendert', doc.anlagen[i].belegnr);
+    },
+  },
+  /** Ausscheiden (Verkauf/Verschrottung): Restwert wird im Jahr des Abgangs abgeschrieben. */
+  anlageAbgang: {
+    fn(doc, { id, datum }, ctx) {
+      const a = doc.anlagen.find((x) => x.id === id);
+      pruefe(a, 'Anlagegut nicht gefunden.');
+      pruefe(datum >= a.datum, 'Das Abgangsdatum liegt vor der Anschaffung.');
+      a.abgang = datum;
+      protokoll(doc, ctx, 'anlage-abgang', a.belegnr, datum);
+    },
+  },
+
+  // ---------------- Jahresabschluss ----------------
+
+  exportVermerken: {
+    fn(doc, { art, pfad }, ctx) {
+      doc.exporte = doc.exporte || [];
+      doc.exporte.push({ art, pfad, am: ctx.jetzt });
+      if (art === 'pdf' && doc.abschluss?.nachtraeglichGeaendert) doc.abschluss.nachtraeglichGeaendert = '';
+    },
+  },
+  jahrAbschliessen: {
+    nurOnline: true,
+    sicherung: 'vor-abschluss',
+    fn(doc, args, ctx) {
+      if (doc.abschluss) return doc.abschluss;
+      pruefe(doc.jahr < jahrVon(ctx.heute), 'Ein Jahr kann erst nach dem 31.12. abgeschlossen werden.');
+      pruefe((doc.exporte || []).some((e) => e.art === 'pdf'), 'Bitte zuerst den Jahresabschluss als PDF erstellen.');
+      doc.abschluss = { am: ctx.jetzt };
+      protokoll(doc, ctx, 'jahr-abgeschlossen', String(doc.jahr));
+      return doc.abschluss;
+    },
+  },
 };
+
+function naechsteBelegnr(doc) {
+  doc.zaehler.beleg = (doc.zaehler.beleg || 0) + 1;
+  return `B${doc.jahr}-${String(doc.zaehler.beleg).padStart(4, '0')}`;
+}
+
+function pruefeBuchung(doc, b) {
+  pruefe(['einnahme', 'ausgabe'].includes(b.art), 'Ungültige Buchungsart.');
+  pruefe(b.datum && jahrVon(b.datum) === doc.jahr, `Das Datum muss im Jahr ${doc.jahr} liegen.`);
+  pruefe(Number.isInteger(b.betrag) && b.betrag !== 0, 'Bitte einen Betrag angeben.');
+  pruefe(b.beschreibung?.trim(), 'Bitte eine Beschreibung angeben.');
+  pruefe(b.kategorie, 'Bitte eine Kategorie wählen.');
+}
+
+function pruefeAnlage(doc, a) {
+  pruefe(a.bezeichnung?.trim(), 'Bitte eine Bezeichnung angeben.');
+  pruefe(Number.isInteger(a.kosten) && a.kosten > 0, 'Bitte die Anschaffungskosten angeben.');
+  pruefe(a.datum && jahrVon(a.datum) === doc.jahr, `Das Anschaffungsdatum muss im Jahr ${doc.jahr} liegen.`);
+  pruefe(a.methode === 'gwg' || Number(a.nutzungsdauer) >= 1, 'Bitte die Nutzungsdauer in Jahren angeben.');
+}

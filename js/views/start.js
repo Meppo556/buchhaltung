@@ -1,18 +1,12 @@
-// Startseite: Schnellaktionen, offene/überfällige Rechnungen, Umsatzgrenzen.
+// Startseite: Schnellaktionen, aktuelles Jahr, offene/überfällige Rechnungen, Umsatzgrenzen.
 
 import * as store from '../store.js';
 import * as d from '../dienste.js';
 import { esc, euro, datum, heute, jahrVon } from '../util.js';
-import { meldung, statusBadge } from '../ui.js';
+import { statusBadge } from '../ui.js';
 import { titel } from '../app.js';
 import { faelligAm } from '../pdf-rechnung.js';
-
-/** Einnahmen eines Jahres (Zuflussprinzip, nur Betriebseinnahmen) */
-export function einnahmenJahr(jahr) {
-  const doc = store.aktuell(d.jahrDoc(jahr));
-  if (!doc) return 0;
-  return doc.buchungen.filter((b) => b.art === 'einnahme' && b.kategorie === 'ein_betrieb').reduce((s, b) => s + b.betrag, 0);
-}
+import { auswertung, stichtagVorjahr } from '../euer-rechnen.js';
 
 function grenzBalken(label, wert, grenze, warn) {
   const p = grenze ? Math.min(100, (wert / grenze) * 100) : 0;
@@ -20,57 +14,62 @@ function grenzBalken(label, wert, grenze, warn) {
   return `
     <div class="grenze ${klasse}">
       <div class="zeile-split"><span>${esc(label)}</span><span>${euro(wert)} von ${euro(grenze)}</span></div>
-      <div class="balken"><div style="width:${p.toFixed(1)}%"></div></div>
-      <div class="klein">${p >= 100 ? 'Grenze überschritten!' : `Noch ${euro(grenze - wert)} bis zur Grenze (${p.toFixed(0)} %)`}</div>
+      <div class="balken" role="img" aria-label="${p.toFixed(0)} Prozent der Grenze"><div style="width:${Math.max(p, 0.5).toFixed(1)}%"></div></div>
+      <div class="klein">${p >= 100 ? '⚠ Grenze überschritten!' : `Noch ${euro(grenze - wert)} bis zur Grenze (${p.toFixed(p < 1 ? 1 : 0).replace('.', ',')} %)`}</div>
     </div>`;
 }
 
 export async function startAnsicht(el) {
   titel('Übersicht');
   const s = await store.lesen('stammdaten');
-  await d.alleJahreLaden();
+  const jahre = await d.alleJahreLaden();
   const jahr = jahrVon(heute());
   const e = s.einstellungen;
   const f = s.firma;
 
   const offen = d.alleRechnungen().filter((r) => r.status === 'gestellt' && r.summe > 0);
   const ueber = offen.filter(d.istUeberfaellig);
-  const einJahr = einnahmenJahr(jahr);
-  const einVorjahr = einnahmenJahr(jahr - 1);
-  const warnLaufend = einJahr >= (e.grenzeLaufend * e.warnProzent) / 100;
+  const a = auswertung(jahr, jahre);
+  const vj = jahre.includes(jahr - 1) ? auswertung(jahr - 1, jahre) : null;
+  const vjBis = vj ? auswertung(jahr - 1, jahre, stichtagVorjahr()) : null;
+  const warnLaufend = a.umsatz >= (e.grenzeLaufend * e.warnProzent) / 100;
+  const warnVorjahr = vj && vj.umsatz > e.grenzeVorjahr;
+  const wartend = await d.wartendeBelege().catch(() => 0);
 
   el.innerHTML = `
     ${!f.name || !f.steuernummer ? `<a class="hinweis warnung block" href="#/einstellungen/firma">Bitte zuerst deine Firmendaten eintragen (Name, Anschrift, Steuernummer) – sie sind Pflichtangaben auf jeder Rechnung. ›</a>` : ''}
-    ${warnLaufend ? `<div class="hinweis ${einJahr >= e.grenzeLaufend ? 'fehler' : 'warnung'}">Achtung: Deine Einnahmen ${jahr} nähern sich der Kleinunternehmer-Grenze.</div>` : ''}
-    <div class="schnell">
-      <a class="kachel primaer" href="#/rechnung/neu"><span class="i">＋</span>Neue Rechnung</a>
-      <button class="kachel" data-aktion="euer-pdf"><span class="i">⎙</span>EÜR Vorjahr als PDF</button>
+    ${warnLaufend ? `<div class="hinweis ${a.umsatz >= e.grenzeLaufend ? 'fehler' : 'warnung'}">⚠ Achtung: Dein Umsatz ${jahr} nähert sich der Kleinunternehmer-Grenze.</div>` : ''}
+    ${warnVorjahr ? `<div class="hinweis fehler">⚠ Der Umsatz ${jahr - 1} lag über ${euro(e.grenzeVorjahr)} – die Kleinunternehmerregelung gilt ${jahr} nicht mehr. Bitte mit dem Steuerberater klären.</div>` : ''}
+    ${wartend ? `<div class="hinweis info">${wartend} Beleg(e) warten auf Upload (offline aufgenommen).</div>` : ''}
+    <div class="schnell vier">
+      <a class="kachel gruen-kachel" href="#/buchung/neu?art=einnahme"><span class="i">＋</span>Einnahme</a>
+      <a class="kachel rot-kachel" href="#/buchung/neu?art=ausgabe"><span class="i">－</span>Ausgabe</a>
+      <a class="kachel primaer" href="#/rechnung/neu"><span class="i">▤</span>Neue Rechnung</a>
+      <a class="kachel" href="#/jahresabschluss?jahr=${jahr - 1}&auto=1"><span class="i">⎙</span>EÜR ${jahr - 1} als PDF</a>
     </div>
 
-    <section class="karte">
-      <h3>${jahr} bisher</h3>
-      <div class="kennzahlen">
-        <div><span class="klein">Einnahmen</span><strong>${euro(einJahr)}</strong></div>
-        <div><span class="klein">Offene Rechnungen</span><strong>${euro(offen.reduce((x, r) => x + r.summe, 0))}</strong></div>
+    <a class="karte block-link" href="#/auswertung">
+      <h3>${jahr} bisher <span class="pfeil">›</span></h3>
+      <div class="kennzahlen drei">
+        <div><span class="klein">Einnahmen</span><strong>${euro(a.einnahmen)}</strong></div>
+        <div><span class="klein">Ausgaben</span><strong>${euro(a.ausgaben)}</strong></div>
+        <div><span class="klein">Gewinn</span><strong>${euro(a.gewinn)}</strong></div>
       </div>
-    </section>
+      ${vjBis ? `<p class="klein">Vorjahr bis ${datum(stichtagVorjahr()).slice(0, 6)}: Gewinn ${euro(vjBis.gewinn)} · ganzes Jahr ${jahr - 1}: ${euro(vj.gewinn)}</p>` : ''}
+      ${offen.length ? `<p class="klein">Offene Rechnungen: ${euro(offen.reduce((x, r) => x + r.summe, 0))}</p>` : ''}
+    </a>
 
     ${ueber.length ? `
     <section class="karte">
-      <h3 class="rot">Überfällig (${ueber.length})</h3>
+      <h3>⚠ Überfällig (${ueber.length})</h3>
       <ul class="liste kompakt">
         ${ueber.map((r) => `<li><a href="#/rechnung/${r.id}"><div class="zeile-haupt"><strong>${esc(r.kunde?.name)}</strong><span class="klein">${esc(r.nummer)} · fällig ${datum(faelligAm(r))}</span></div><div class="zeile-rechts"><strong>${euro(r.summe)}</strong>${statusBadge(r, true)}</div></a></li>`).join('')}
       </ul>
     </section>` : ''}
 
     <section class="karte">
-      <h3>Kleinunternehmer-Grenzen</h3>
-      ${grenzBalken(`Vorjahr ${jahr - 1}`, einVorjahr, e.grenzeVorjahr, e.warnProzent)}
-      ${grenzBalken(`Laufendes Jahr ${jahr}`, einJahr, e.grenzeLaufend, e.warnProzent)}
+      <h3>Kleinunternehmer-Grenzen (Umsatz)</h3>
+      ${grenzBalken(`Vorjahr ${jahr - 1}`, vj?.umsatz || 0, e.grenzeVorjahr, e.warnProzent)}
+      ${grenzBalken(`Laufendes Jahr ${jahr}`, a.umsatz, e.grenzeLaufend, e.warnProzent)}
     </section>`;
-
-  el.onclick = (ev) => {
-    const b = ev.target.closest('[data-aktion]');
-    if (b?.dataset.aktion === 'euer-pdf') meldung('Der Jahresabschluss kommt im nächsten Ausbauschritt (EÜR).', 'info');
-  };
 }

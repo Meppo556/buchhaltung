@@ -2,13 +2,14 @@
 // Daten (Dropbox) werden NICHT hier gecacht, sondern in IndexedDB (siehe js/store.js).
 // Bei jeder Änderung an App-Dateien VERSION erhöhen.
 
-const VERSION = 'v0.1.0';
+const VERSION = 'v0.2.0';
 const DATEIEN = [
   './',
   'index.html',
   'manifest.webmanifest',
   'css/app.css',
   'lib/jspdf.umd.min.js',
+  'lib/jszip.min.js',
   'js/app.js',
   'js/config.js',
   'js/util.js',
@@ -20,6 +21,10 @@ const DATEIEN = [
   'js/dienste.js',
   'js/ui.js',
   'js/pdf-rechnung.js',
+  'js/pdf-euer.js',
+  'js/euer-rechnen.js',
+  'js/csv-import.js',
+  'js/diagramm.js',
   'js/views/anmelden.js',
   'js/views/start.js',
   'js/views/rechnungen.js',
@@ -27,6 +32,11 @@ const DATEIEN = [
   'js/views/kunden.js',
   'js/views/einstellungen.js',
   'js/views/euer.js',
+  'js/views/buchung.js',
+  'js/views/import.js',
+  'js/views/auswertung.js',
+  'js/views/anlagen.js',
+  'js/views/jahresabschluss.js',
   'icons/icon-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',

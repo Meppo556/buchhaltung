@@ -5,17 +5,32 @@ import { dropboxBackend, redirectVerarbeiten, istAngemeldet } from './dropbox.js
 import { demoBackend } from './backend-demo.js';
 import { persistenzAnfordern } from './idb.js';
 import { $, $$, fehler } from './ui.js';
-import { alleJahreLaden } from './dienste.js';
+import { alleJahreLaden, belegeNachreichen } from './dienste.js';
+import { STANDARD_KATEGORIEN } from './ops.js';
 
 import { anmeldenAnsicht } from './views/anmelden.js';
 import { startAnsicht } from './views/start.js';
 import { rechnungenAnsicht, rechnungAnsicht } from './views/rechnungen.js';
 import { rechnungBearbeitenAnsicht } from './views/rechnung-bearbeiten.js';
 import { kundenAnsicht, kundeBearbeitenAnsicht } from './views/kunden.js';
-import { einstellungenAnsicht, firmaAnsicht, rechnungsEinstellungenAnsicht, vorlagenAnsicht } from './views/einstellungen.js';
+import { einstellungenAnsicht, firmaAnsicht, rechnungsEinstellungenAnsicht, vorlagenAnsicht, kategorienAnsicht } from './views/einstellungen.js';
 import { euerAnsicht } from './views/euer.js';
+import { buchungAnsicht } from './views/buchung.js';
+import { importAnsicht } from './views/import.js';
+import { auswertungAnsicht } from './views/auswertung.js';
+import { anlagenAnsicht, anlageAnsicht } from './views/anlagen.js';
+import { jahresabschlussAnsicht } from './views/jahresabschluss.js';
 
 const ROUTEN = [
+  [/^\/buchung\/(neu)$/, buchungAnsicht, 'euer'],
+  [/^\/buchung\/(\d{4})\/([\w-]+)$/, buchungAnsicht, 'euer'],
+  [/^\/auswertung$/, auswertungAnsicht, 'euer', true],
+  [/^\/anlagen$/, anlagenAnsicht, 'euer', true],
+  [/^\/anlage\/(neu)$/, anlageAnsicht, 'euer'],
+  [/^\/anlage\/(\d{4})\/([\w-]+)$/, anlageAnsicht, 'euer'],
+  [/^\/jahresabschluss$/, jahresabschlussAnsicht, 'euer'],
+  [/^\/import$/, importAnsicht, 'einstellungen'],
+  [/^\/einstellungen\/kategorien$/, kategorienAnsicht, 'einstellungen', true],
   [/^\/$/, startAnsicht, 'start', true],
   [/^\/rechnungen$/, rechnungenAnsicht, 'rechnungen', true],
   [/^\/rechnung\/neu$/, rechnungBearbeitenAnsicht, 'rechnungen'],
@@ -94,6 +109,7 @@ async function sync(zeigeFehler = false) {
   syncLaeuft = true;
   try {
     await store.allesSynchronisieren();
+    await belegeNachreichen();
   } catch (e) {
     if (zeigeFehler) fehler(e);
   } finally {
@@ -105,7 +121,11 @@ async function sync(zeigeFehler = false) {
 async function starten(beName) {
   localStorage.setItem('backend', beName);
   await store.initialisieren(beName === 'demo' ? demoBackend : dropboxBackend);
-  await store.lesen('stammdaten');
+  const s = await store.lesen('stammdaten');
+  // Nach App-Updates: neue Standardkategorien ergänzen
+  if (STANDARD_KATEGORIEN.some((k) => !s.kategorien.some((x) => x.id === k.id && (!k.umsatz || x.umsatz)))) {
+    await store.aendern('stammdaten', 'kategorienErgaenzen', {}).catch((e) => console.warn(e));
+  }
   bereit = true;
   store.abonnieren(neuZeichnen);
   if (location.hash === '#/anmelden' || !location.hash) location.hash = '#/';

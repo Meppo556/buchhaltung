@@ -4,4 +4,4 @@
 export const DROPBOX_APP_KEY = '4elurvlqzf1stl3';
 
 // Version der App-Dateien (bei jeder Änderung erhöhen, damit der Service Worker neu lädt)
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
